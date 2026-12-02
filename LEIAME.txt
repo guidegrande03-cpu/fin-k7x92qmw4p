@@ -1,0 +1,9 @@
+MEU FINANCEIRO - versão para iPhone (PWA)
+
+1) Coloque esta pasta num endereço https (GitHub Pages, Netlify ou Cloudflare Pages).
+   GitHub Pages: crie um repositório, envie estes 5 arquivos (Add file > Upload files),
+   depois Settings > Pages > Deploy from a branch > main / (root).
+2) No iPhone, abra o endereço no Safari > Compartilhar > "Adicionar à Tela de Início".
+3) Abra pelo ícone da tela de início (não pelo Safari) e use Ajustes > Pluggy.
+   O armazenamento do ícone é separado do Safari: configure tudo pelo ícone.
+Seus dados e credenciais ficam só no aparelho; o servidor só entrega estes arquivos.
