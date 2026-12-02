@@ -794,47 +794,9 @@ function contribSheet() {
 }
 
 /* ---- Ajustes ---- */
-const ADMIN = {until: 0, timer: null, busy: false};
-const adminOpen = () => Date.now() < ADMIN.until;
-function adminLock() { ADMIN.until = 0; clearTimeout(ADMIN.timer); if (ui.tab === 'set') render(); }
-function adminTouch() { ADMIN.until = Date.now() + 300000; clearTimeout(ADMIN.timer); ADMIN.timer = setTimeout(adminLock, 300000); }
-async function adminHash(password, salt) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', salt:Uint8Array.from(salt), iterations:600000, hash:'SHA-256'}, key, 256);
-  return Array.from(new Uint8Array(bits)).join(',');
-}
-async function adminAuth(change = false) {
-  if (ADMIN.busy) return;
-  if (change && !adminOpen()) return;
-  ADMIN.busy = true;
-  try {
-    const saved = jget('admin.verifier', null);
-    if (saved) {
-      const password = val('admin_pass');
-      if (await adminHash(password, saved.salt) !== saved.hash) return toast('Senha incorreta.');
-    }
-    if (!saved || change) {
-      const password = val('admin_new');
-      if (password.length < 10 || password !== val('admin_confirm')) return toast('Use ao menos 10 caracteres e confirme a senha.');
-      const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)));
-      const hash = await adminHash(password, salt);
-      if (!LS.set('admin.verifier', JSON.stringify({salt, hash}))) throw Error('Não foi possível salvar a senha.');
-    }
-    adminTouch(); render();
-  } catch (e) { toast('Não foi possível validar a senha. Use HTTPS e permita armazenamento local.'); }
-  finally { ADMIN.busy = false; }
-}
-function adminFields() {
-  const saved = jget('admin.verifier', null), open = adminOpen();
-  const current = saved ? `<label>Senha ${open ? 'atual' : 'do administrador'}</label><input id="admin_pass" type="password" autocomplete="current-password">` : '';
-  const fresh = `<label>Nova senha (mínimo 10 caracteres)</label><input id="admin_new" type="password" autocomplete="new-password"><label>Confirme a senha</label><input id="admin_confirm" type="password" autocomplete="new-password">`;
-  return `<h1>Ajustes</h1><h2>Área do administrador</h2><div class="card"><b>${open ? '🔓 Área desbloqueada' : '🔒 Área restrita'}</b>${current}${!saved || open ? fresh : ''}<button class="btn" style="margin-top:10px" data-a="${open ? 'adminchange' : 'adminauth'}">${open ? 'Alterar senha' : saved ? 'Desbloquear' : 'Cadastrar senha'}</button>${open ? ' <button class="btn ghost" data-a="adminlock">Bloquear</button>' : ''}<div class="hint">Proteção local da interface. Não protege contra acesso direto ao armazenamento do navegador.</div></div>`;
-}
-
 function viewSet() {
   const c = PL.cred(), items = PL.items(), ls = PL.lastSync();
-  let h = adminFields();
-  if (adminOpen()) h += `<h2>Pluggy (Open Finance)</h2><div class="card">
+  let h = `<h1>Ajustes</h1><h2>Pluggy (Open Finance)</h2><div class="card">
   <label style="margin-top:0">Client ID</label><input id="p_id" value="${esc(c.id)}" autocomplete="off" autocapitalize="off">
   <label>Client Secret</label><input id="p_sec" type="password" value="${esc(c.secret)}" autocomplete="off">
   <label>Conexões (um Item ID por linha; opcional: <code>Nome=ID</code>)</label><textarea id="p_items" style="min-height:90px" autocapitalize="off">${esc(items.map(i => (i.name ? i.name + '=' : '') + i.id).join('\n'))}</textarea>
@@ -843,7 +805,6 @@ function viewSet() {
   <div class="row" style="margin-top:10px"><button class="btn grow" data-a="plsave">${PL.busy ? 'Sincronizando…' : 'Salvar e sincronizar'}</button></div>
   ${ls ? `<div class="hint">Última sincronização: ${new Date(ls).toLocaleString('pt-BR')}</div>` : ''}${PL.status ? `<div class="banner" style="margin-top:8px">⏳ ${esc(PL.status)}</div>` : ''}${PL.error ? `<div class="banner red" style="margin-top:8px">${esc(PL.error)}</div>` : ''}
   ${PL.report.length ? `<div class="row between" style="margin-top:10px"><b class="sm">Diagnóstico de contas, cartões e investimentos</b><button class="btn ghost sm" data-a="copyreport">Copiar</button></div><pre style="white-space:pre-wrap;font-size:11px;color:var(--mut);margin:6px 0 0">${esc(PL.report.join('\n'))}</pre>` : ''}</div>`;
-  else h += `<h2>Pluggy (Open Finance)</h2><div class="card mut">Desbloqueie a área administrativa para configurar a integração.</div>`;
   h += `<h2>Fechamento das faturas</h2>`;
   if (!S.cards.length) h += `<div class="card sm mut">Nenhum cartão ainda. Sincronize com o Pluggy.</div>`;
   S.cards.forEach((cd, i) => { const day = closingDay(cd); h += `<div class="card"><b>${esc(cd.institution)} • ${esc(cd.name)}</b><div class="row" style="margin-top:8px"><input id="cl_${i}" data-prev="${i}" inputmode="numeric" placeholder="Dia (1–31)" value="${day ?? ''}" style="width:110px"><button class="btn sm" data-a="saveclose" data-v="${i}">Salvar</button><button class="btn ghost sm" data-a="clearclose" data-v="${i}">Limpar</button></div><div class="hint" id="pv_${i}">${closePreview(i, day)}</div></div>`; });
@@ -851,7 +812,7 @@ function viewSet() {
   h += `<h2>Metas e alertas</h2><div class="card"><label style="margin-top:0">Meta de gastos do mês (R$)</label><input id="s_spend" inputmode="decimal" value="${S.spendGoal ? moneyInput(S.spendGoal) : ''}"><label>Meta de aporte do mês (R$)</label><input id="s_goal" inputmode="decimal" value="${S.goal ? moneyInput(S.goal) : ''}"><label>Alertas por faixa (% da meta de gastos)</label><div>${[25, 50, 75, 80, 90, 100].map(b => `<button class="chip ${S.bands.includes(b) ? 'on' : ''}" data-a="band" data-v="${b}">${b}%</button>`).join('')}</div><button class="btn" style="margin-top:6px" data-a="savegoals">Salvar metas</button></div>`;
   h += `<h2>Transferências entre contas</h2><div class="card"><label style="margin-top:0">Seu nome como aparece nos Pix/TED (separe por vírgula)</label><input id="s_own" value="${esc(S.ownNames)}" placeholder="Ex.: Maria da Silva"><div class="hint">Saída e entrada do mesmo valor em contas diferentes (até 3 dias) já são pareadas sozinhas.</div><button class="btn" style="margin-top:6px" data-a="saveown">Salvar</button></div>`;
   h += `<h2>Backup</h2><div class="card"><div class="row"><button class="btn grow" data-a="bkdl">Baixar backup</button><button class="btn ghost" data-a="bkcopy">Copiar</button></div><button class="btn ghost" style="width:100%;margin-top:8px" data-a="csv">Exportar CSV</button><label>Restaurar (cole o backup JSON do app ou um CSV)</label><textarea id="bk" placeholder="Cole aqui…"></textarea><div class="row" style="margin-top:8px"><button class="btn grow" data-a="bkrestore">Restaurar</button><label class="btn ghost" style="margin:0;text-align:center">Arquivo<input type="file" id="bkfile" accept=".json,.csv,.txt" style="display:none"></label></div></div>`;
-  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.1</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
+  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.0</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
   return h;
 }
 function closePreview(i, day) { const cd = S.cards[i]; if (!cd || !day) return 'Sem dia definido.'; const p = previewInvoice(cd, +day, NOW); return p ? `Fatura aberta: ${dm(new Date(p.start.getTime() + 864e5))} a ${dm(p.end)} • ${brl(p.cents)}` : 'Sem prévia.'; }
@@ -868,12 +829,7 @@ function render() {
 }
 const shift = d => { ui.month = new Date(ui.month.getFullYear(), ui.month.getMonth() + d, 1); ui.week = null; ui.more = 100; };
 function act(a, v) {
-  if (['plconnect','plsave','copyreport','wipe'].includes(a) && !adminOpen()) return toast('Desbloqueie a área administrativa.');
-  if (adminOpen()) adminTouch();
   switch (a) {
-    case 'adminauth': return adminAuth();
-    case 'adminchange': return adminAuth(true);
-    case 'adminlock': return adminLock();
     case 'tab': ui.tab = v; ui.card = null; window.scrollTo(0, 0); break;
     case 'mprev': shift(-1); break; case 'mnext': shift(1); break;
     case 'week': ui.week = ui.week === +v ? null : +v; break;
@@ -922,7 +878,6 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (el) act(el.dataset.a, el.dataset.v);
 });
 document.addEventListener('input', e => {
-  if (adminOpen()) adminTouch();
   if (e.target.id === 'q') { ui.q = e.target.value; ui.more = 100; render(); }
   else if (e.target.dataset && e.target.dataset.prev != null) { const i = e.target.dataset.prev, d = parseInt(e.target.value, 10); const pv = document.getElementById('pv_' + i); if (pv) pv.textContent = d >= 1 && d <= 31 ? closePreview(i, d) : 'Sem dia definido.'; }
 });
