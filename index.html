@@ -116,7 +116,7 @@ const LS = {
 };
 const jget = (k, fb) => { const v = LS.get(k); if (v == null) return fb; try { return JSON.parse(v); } catch (e) { return fb; } };
 
-const S = {imported: [], manual: [], investments: [], contribs: [], autoInv: [], cards: [], brands: {}, ownNames: '', rules: {}, snapshots: {}, closing: {}, hiddenAuto: [], autoTypes: {}, overrides: {}, budgets: {}, goal: 0, spendGoal: 0, bands: [50, 80, 100], notified: []};
+const S = {imported: [], manual: [], investments: [], contribs: [], autoInv: [], cards: [], brands: {}, ownNames: '', rules: {}, snapshots: {}, closing: {}, dueDays: {}, hiddenAuto: [], autoTypes: {}, overrides: {}, budgets: {}, goal: 0, spendGoal: 0, bands: [50, 80, 100], notified: []};
 let ALL = [], PAIRS = {};
 
 const toTx = j => ({id: String(j.id), description: j.description || '', category: j.category || '', amountCents: Math.abs(Math.round(j.amountCents || 0)), inflow: !!j.inflow, date: parseDay(j.date) || new Date(), institution: j.institution || 'Instituição', account: j.account || '', method: j.method || 'other', type: j.type || (j.inflow ? 'income' : 'expense'), cardId: j.cardId || '', billDue: parseDay(j.billDue), source: j.source || 'manual', userEdited: !!j.userEdited});
@@ -134,7 +134,7 @@ function loadAll() {
   S.cards = list('fin.cards', toCard);
   S.brands = {}; for (const b of jget('fin.brands', [])) S.brands[b.name] = b;
   S.ownNames = LS.get('fin.ownNames') || '';
-  S.rules = jget('fin.rules', {}); S.snapshots = jget('fin.snapshots', {}); S.closing = jget('fin.cardClosingDays', {});
+  S.rules = jget('fin.rules', {}); S.snapshots = jget('fin.snapshots', {}); S.closing = jget('fin.cardClosingDays', {}); S.dueDays = jget('fin.cardDueDays', {});
   S.hiddenAuto = jget('fin.autoHidden', []); S.autoTypes = jget('fin.autoTypes', {}); S.overrides = jget('fin.overrides', {}); S.budgets = jget('fin.budgets', {});
   S.goal = parseInt(LS.get('fin.goal') || '0', 10) || 0; S.spendGoal = parseInt(LS.get('fin.spendGoal') || '0', 10) || 0;
   const b = jget('fin.bands', null); S.bands = Array.isArray(b) && b.length ? b.map(Number) : [50, 80, 100];
@@ -147,7 +147,7 @@ function commit() {
   w('fin.investments', S.investments.map(invOut)); w('fin.autoInv', S.autoInv.map(invOut));
   w('fin.contribs', S.contribs.map(c => ({id: c.id, investmentId: c.investmentId, date: isoDate(c.date), cents: c.cents})));
   w('fin.cards', S.cards.map(cardOut)); w('fin.brands', Object.values(S.brands));
-  w('fin.ownNames', S.ownNames); w('fin.rules', S.rules); w('fin.snapshots', S.snapshots); w('fin.cardClosingDays', S.closing);
+  w('fin.ownNames', S.ownNames); w('fin.rules', S.rules); w('fin.snapshots', S.snapshots); w('fin.cardClosingDays', S.closing); w('fin.cardDueDays', S.dueDays);
   w('fin.autoHidden', S.hiddenAuto); w('fin.autoTypes', S.autoTypes); w('fin.overrides', S.overrides); w('fin.budgets', S.budgets);
   LS.set('fin.goal', String(S.goal)); LS.set('fin.spendGoal', String(S.spendGoal));
   w('fin.bands', S.bands.map(String)); w('fin.notified', S.notified);
@@ -262,14 +262,14 @@ function txCard(t) {
 function competence(t) {
   if (t.type !== 'expense' || t.method !== 'credit') return t.date;
   if (t.billDue) return t.billDue;
-  const c = txCard(t); if (!c || !c.dueDate) return t.date;
+  const c = txCard(t); if (!c || !dueDay(c)) return t.date;
   const close = closingDay(c) ?? c.closeDate?.getDate();
   if (!close) return t.date;
   const d = t.date, base = new Date(d.getFullYear(), d.getMonth(), 1);
   let end = addMonthsClamped(base, 0, close);
   if (day0(d) > end) end = addMonthsClamped(base, 1, close);
-  const due = c.dueDate.getDate();
-  const offset = c.closeDate && closingDay(c) == null ? Math.max(0, Math.min(1, (c.dueDate.getFullYear()-c.closeDate.getFullYear())*12+c.dueDate.getMonth()-c.closeDate.getMonth())) : (due <= close ? 1 : 0);
+  const due = dueDay(c);
+  const offset = c.closeDate && c.dueDate && closingDay(c) == null && S.dueDays[c.id] == null ? Math.max(0, Math.min(1, (c.dueDate.getFullYear()-c.closeDate.getFullYear())*12+c.dueDate.getMonth()-c.closeDate.getMonth())) : (due <= close ? 1 : 0);
   return addMonthsClamped(end, offset, due);
 }
 const monthTxs = m => ALL.filter(t => sameMonth(competence(t), m)).sort((a, b) => b.date - a.date);
@@ -331,24 +331,19 @@ const transferNote = t => {
 
 /* ---- faturas de cartão ---- */
 const cardKey = c => c.institution + '|' + c.name;
-const closingDay = c => S.closing[cardKey(c)] ?? S.closing[c.institution] ?? null;
+const closingDay = c => S.closing[c.id] ?? S.closing[cardKey(c)] ?? S.closing[c.institution] ?? null;
+const dueDay = c => S.dueDays[c.id] ?? c.dueDate?.getDate() ?? null;
 const addMonthsClamped = (d, n, day) => { const f = new Date(d.getFullYear(), d.getMonth() + n, 1), last = daysIn(f); return new Date(f.getFullYear(), f.getMonth(), Math.min(Math.max(day, 1), last)); };
 function closingDateFor(card, ref) {
-  const day = closingDay(card); if (day == null) return card.closeDate;
-  const clamp = (y, m) => Math.min(Math.max(day, 1), new Date(y, m + 1, 0).getDate());
-  const due = card.dueDate;
-  if (due) { let close = new Date(due.getFullYear(), due.getMonth(), clamp(due.getFullYear(), due.getMonth())); if (!(close < due)) { const p = new Date(due.getFullYear(), due.getMonth() - 1, 1); close = new Date(p.getFullYear(), p.getMonth(), clamp(p.getFullYear(), p.getMonth())); } return close; }
-  const t = day0(ref), thisM = new Date(t.getFullYear(), t.getMonth(), clamp(t.getFullYear(), t.getMonth()));
-  if (!(thisM < t)) return thisM;
-  const n = new Date(t.getFullYear(), t.getMonth() + 1, 1); return new Date(n.getFullYear(), n.getMonth(), clamp(n.getFullYear(), n.getMonth()));
+  const day = closingDay(card) ?? card.closeDate?.getDate(); if (!day) return null;
+  const t = day0(ref), end = addMonthsClamped(t, 0, day);
+  return end < t ? addMonthsClamped(t, 1, day) : end;
 }
-function nextClosing(card, today) {
-  const close = closingDateFor(card, today); if (!close) return null;
-  const t = day0(today); let c = close, g = 0; while (c < t && g++ < 36) c = addMonthsClamped(c, 1, close.getDate()); return c;
-}
+function nextClosing(card, today) { return closingDateFor(card, today); }
 function invoicePeriod(card, offset, today) {
   const next = nextClosing(card, today); if (!next) return null;
-  const end = addMonthsClamped(next, offset || 0, next.getDate()); return {start: addMonthsClamped(end, -1, next.getDate()), end};
+  const day = closingDay(card) ?? card.closeDate?.getDate();
+  const end = addMonthsClamped(next, offset || 0, day); return {start: addMonthsClamped(end, -1, day), end};
 }
 function invoiceTxs(card, offset, today) {
   const p = invoicePeriod(card, offset, today); if (!p) return [];
@@ -365,7 +360,7 @@ function nextDue(due, today) {
   return d;
 }
 function previewInvoice(card, day, today) {
-  const key = cardKey(card), old = S.closing[key]; S.closing[key] = day;
+  const key = card.id, old = S.closing[key]; S.closing[key] = day;
   try { const p = invoicePeriod(card, 0, today); if (!p) return null; return {...p, cents: openInvoice(card, today) || 0}; }
   finally { if (old == null) delete S.closing[key]; else S.closing[key] = old; }
 }
@@ -431,7 +426,7 @@ function viewCtl() {
   if (S.cards.length) {
     h += `<h2>Cartões</h2>`;
     S.cards.forEach((c, i) => {
-      const open = openInvoice(c, NOW), nc = nextClosing(c, NOW), due = c.dueDate ? nextDue(c.dueDate, NOW) : null, col = (S.brands[c.institution] || {}).colorHex;
+      const open = openInvoice(c, NOW), nc = nextClosing(c, NOW), due = dueDay(c) ? (nc ? addMonthsClamped(nc, dueDay(c) <= (closingDay(c) ?? c.closeDate?.getDate()) ? 1 : 0, dueDay(c)) : nextDue(addMonthsClamped(NOW, 0, dueDay(c)), NOW)) : null, col = (S.brands[c.institution] || {}).colorHex;
       h += `<div class="card click" data-a="card" data-v="${i}" style="border-left:4px solid ${col ? '#' + col.replace('#', '').slice(-6) : 'var(--acc)'}"><div class="row between"><b>${esc(c.institution)} • ${esc(c.name)}${c.last4 ? ' ••' + esc(c.last4) : ''}</b><span class="mut">›</span></div>
       <div class="row between" style="margin-top:6px"><div><div class="mut sm">Fatura em aberto</div><b class="exp" style="font-size:18px">${open == null ? '—' : brl(open)}</b></div><div style="text-align:right" class="sm mut">${nc ? 'Fecha ' + dm(nc) + '<br>' : ''}${due ? 'Vence ' + dm(due) : ''}</div></div>
       ${open == null ? '<div class="hint">Defina o dia de fechamento em Ajustes para ver a fatura aberta.</div>' : ''}${c.availableCents != null ? `<div class="sm mut" style="margin-top:4px">Limite disponível ${brl(c.availableCents)}</div>` : ''}</div>`;
@@ -841,14 +836,14 @@ function viewSet() {
   <div class="row" style="margin-top:10px"><button class="btn grow" data-a="plsave">${PL.busy ? 'Sincronizando…' : 'Salvar e sincronizar'}</button></div>
   ${ls ? `<div class="hint">Última sincronização: ${new Date(ls).toLocaleString('pt-BR')}</div>` : ''}${PL.status ? `<div class="banner" style="margin-top:8px">⏳ ${esc(PL.status)}</div>` : ''}${PL.error ? `<div class="banner red" style="margin-top:8px">${esc(PL.error)}</div>` : ''}
   ${PL.report.length ? `<div class="row between" style="margin-top:10px"><b class="sm">Diagnóstico de contas, cartões e investimentos</b><button class="btn ghost sm" data-a="copyreport">Copiar</button></div><pre style="white-space:pre-wrap;font-size:11px;color:var(--mut);margin:6px 0 0">${esc(PL.report.join('\n'))}</pre>` : ''}</div>`;
-  h += `<h2>Fechamento das faturas</h2>`;
+  h += `<h2>Fechamento dos cartões</h2>`;
   if (!S.cards.length) h += `<div class="card sm mut">Nenhum cartão ainda. Sincronize com o Pluggy.</div>`;
-  S.cards.forEach((cd, i) => { const day = closingDay(cd); h += `<div class="card"><b>${esc(cd.institution)} • ${esc(cd.name)}</b><div class="row" style="margin-top:8px"><input id="cl_${i}" data-prev="${i}" inputmode="numeric" placeholder="Dia (1–31)" value="${day ?? ''}" style="width:110px"><button class="btn sm" data-a="saveclose" data-v="${i}">Salvar</button><button class="btn ghost sm" data-a="clearclose" data-v="${i}">Limpar</button></div><div class="hint" id="pv_${i}">${closePreview(i, day)}</div></div>`; });
+  S.cards.forEach((cd, i) => { const day = closingDay(cd) ?? cd.closeDate?.getDate(); h += `<div class="card"><b>${esc(cd.institution)} • ${esc(cd.name)} ${esc(cd.last4 ? '••'+cd.last4 : '')}</b><div class="grid"><div><label for="cl_${i}">Dia de fechamento</label><input id="cl_${i}" data-prev="${i}" type="number" min="1" max="31" step="1" placeholder="1–31" value="${day ?? ''}"></div><div><label for="du_${i}">Dia de vencimento</label><input id="du_${i}" type="number" min="1" max="31" step="1" placeholder="1–31" value="${dueDay(cd) ?? ''}"></div></div><div class="row" style="margin-top:10px"><button class="btn grow" data-a="saveclose" data-v="${i}">Salvar configuração</button><button class="btn ghost sm" data-a="clearclose" data-v="${i}">Restaurar automático</button></div><div class="hint" id="pv_${i}">${closePreview(i, day)}</div></div>`; });
   h += `<div class="hint">O crédito entra no mês de vencimento da fatura. Sem dados suficientes do cartão, vale a data da compra. Compras no dia de fechamento entram no ciclo que termina nesse dia, salvo identificação da fatura pelo Pluggy.</div>`;
   h += `<h2>Metas e alertas</h2><div class="card"><label style="margin-top:0">Meta de gastos do mês (R$)</label><input id="s_spend" inputmode="decimal" value="${S.spendGoal ? moneyInput(S.spendGoal) : ''}"><label>Meta de aporte do mês (R$)</label><input id="s_goal" inputmode="decimal" value="${S.goal ? moneyInput(S.goal) : ''}"><label>Alertas por faixa (% da meta de gastos)</label><div>${[25, 50, 75, 80, 90, 100].map(b => `<button class="chip ${S.bands.includes(b) ? 'on' : ''}" data-a="band" data-v="${b}">${b}%</button>`).join('')}</div><button class="btn" style="margin-top:6px" data-a="savegoals">Salvar metas</button></div>`;
   h += `<h2>Transferências entre contas</h2><div class="card"><label style="margin-top:0">Seu nome como aparece nos Pix/TED (separe por vírgula)</label><input id="s_own" value="${esc(S.ownNames)}" placeholder="Ex.: Maria da Silva"><div class="hint">Saída e entrada do mesmo valor em contas diferentes (até 3 dias) já são pareadas sozinhas.</div><button class="btn" style="margin-top:6px" data-a="saveown">Salvar</button></div>`;
   h += `<h2>Backup</h2><div class="card"><div class="row"><button class="btn grow" data-a="bkdl">Baixar backup</button><button class="btn ghost" data-a="bkcopy">Copiar</button></div><button class="btn ghost" style="width:100%;margin-top:8px" data-a="csv">Exportar CSV</button><label>Restaurar (cole o backup JSON do app ou um CSV)</label><textarea id="bk" placeholder="Cole aqui…"></textarea><div class="row" style="margin-top:8px"><button class="btn grow" data-a="bkrestore">Restaurar</button><label class="btn ghost" style="margin:0;text-align:center">Arquivo<input type="file" id="bkfile" accept=".json,.csv,.txt" style="display:none"></label></div></div>`;
-  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.3</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
+  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.4</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
   return h;
 }
 function closePreview(i, day) { const cd = S.cards[i]; if (!cd || !day) return 'Sem dia definido.'; const p = previewInvoice(cd, +day, NOW); return p ? `Fatura aberta: ${dm(new Date(p.start.getTime() + 864e5))} a ${dm(p.end)} • ${brl(p.cents)}` : 'Sem prévia.'; }
@@ -896,8 +891,8 @@ function act(a, v) {
       LS.set('pluggy.items', JSON.stringify(items)); PL.key = null; return syncPluggy();
     }
     case 'copyreport': copyText(PL.report.join('\n')).then(ok => toast(ok ? 'Diagnóstico copiado.' : 'Não consegui copiar.')); return;
-    case 'saveclose': { const d = parseInt(val('cl_' + v), 10); if (!(d >= 1 && d <= 31)) return toast('Dia inválido.'); S.closing[cardKey(S.cards[v])] = d; commit(); toast('Fechamento salvo.'); return; }
-    case 'clearclose': delete S.closing[cardKey(S.cards[v])]; commit(); break;
+    case 'saveclose': { const d = Number(val('cl_' + v)), due = Number(val('du_' + v)), c = S.cards[v]; if (!c || ![d,due].every(n => Number.isInteger(n) && n >= 1 && n <= 31)) return toast('Informe os dois dias entre 1 e 31.'); S.closing[c.id] = d; S.dueDays[c.id] = due; commit(); toast('Configuração salva.'); return; }
+    case 'clearclose': { const c = S.cards[v]; if (!c) break; delete S.closing[c.id]; delete S.closing[cardKey(c)]; delete S.dueDays[c.id]; commit(); break; }
     case 'band': { const b = +v; S.bands = S.bands.includes(b) ? S.bands.filter(x => x !== b) : [...S.bands, b].sort((x, y) => x - y); commit(); break; }
     case 'savegoals': S.spendGoal = parseMoney(val('s_spend')); S.goal = parseMoney(val('s_goal')); commit(); toast('Metas salvas.'); return;
     case 'saveown': S.ownNames = val('s_own').trim(); commit(); toast('Salvo.'); return;
