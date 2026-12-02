@@ -267,9 +267,9 @@ function competence(t) {
   if (!close) return t.date;
   const d = t.date, base = new Date(d.getFullYear(), d.getMonth(), 1);
   let end = addMonthsClamped(base, 0, close);
-  if (day0(d) > end) end = addMonthsClamped(base, 1, close);
+  if (day0(d) >= end) end = addMonthsClamped(base, 1, close);
   const due = dueDay(c);
-  const offset = c.closeDate && c.dueDate && closingDay(c) == null && S.dueDays[c.id] == null ? Math.max(0, Math.min(1, (c.dueDate.getFullYear()-c.closeDate.getFullYear())*12+c.dueDate.getMonth()-c.closeDate.getMonth())) : (due <= close ? 1 : 0);
+  const offset = c.closeDate && c.dueDate && closingDay(c) == null && S.dueDays[c.id] == null ? Math.max(0, Math.min(1, (c.dueDate.getFullYear()-c.closeDate.getFullYear())*12+c.dueDate.getMonth()-c.closeDate.getMonth())) : (due < close ? 1 : 0);
   return addMonthsClamped(end, offset, due);
 }
 const monthTxs = m => ALL.filter(t => sameMonth(competence(t), m)).sort((a, b) => b.date - a.date);
@@ -337,7 +337,7 @@ const addMonthsClamped = (d, n, day) => { const f = new Date(d.getFullYear(), d.
 function closingDateFor(card, ref) {
   const day = closingDay(card) ?? card.closeDate?.getDate(); if (!day) return null;
   const t = day0(ref), end = addMonthsClamped(t, 0, day);
-  return end < t ? addMonthsClamped(t, 1, day) : end;
+  return end <= t ? addMonthsClamped(t, 1, day) : end;
 }
 function nextClosing(card, today) { return closingDateFor(card, today); }
 function invoicePeriod(card, offset, today) {
@@ -347,7 +347,7 @@ function invoicePeriod(card, offset, today) {
 }
 function invoiceTxs(card, offset, today) {
   const p = invoicePeriod(card, offset, today); if (!p) return [];
-  return ALL.filter(t => t.method === 'credit' && (t.cardId ? t.cardId === card.id : txCard(t)?.id === card.id) && t.date > p.start && t.date <= p.end).sort((a, b) => b.date - a.date);
+  return ALL.filter(t => t.method === 'credit' && (t.cardId ? t.cardId === card.id : txCard(t)?.id === card.id) && day0(t.date) >= p.start && day0(t.date) < p.end).sort((a, b) => b.date - a.date);
 }
 function openInvoice(card, today) {
   if (!invoicePeriod(card, 0, today)) return (card.balanceCents || 0) > 0 ? card.balanceCents : null;
@@ -426,7 +426,7 @@ function viewCtl() {
   if (S.cards.length) {
     h += `<h2>Cartões</h2>`;
     S.cards.forEach((c, i) => {
-      const open = openInvoice(c, NOW), nc = nextClosing(c, NOW), due = dueDay(c) ? (nc ? addMonthsClamped(nc, dueDay(c) <= (closingDay(c) ?? c.closeDate?.getDate()) ? 1 : 0, dueDay(c)) : nextDue(addMonthsClamped(NOW, 0, dueDay(c)), NOW)) : null, col = (S.brands[c.institution] || {}).colorHex;
+      const open = openInvoice(c, NOW), nc = nextClosing(c, NOW), due = dueDay(c) ? (nc ? addMonthsClamped(nc, dueDay(c) < (closingDay(c) ?? c.closeDate?.getDate()) ? 1 : 0, dueDay(c)) : nextDue(addMonthsClamped(NOW, 0, dueDay(c)), NOW)) : null, col = (S.brands[c.institution] || {}).colorHex;
       h += `<div class="card click" data-a="card" data-v="${i}" style="border-left:4px solid ${col ? '#' + col.replace('#', '').slice(-6) : 'var(--acc)'}"><div class="row between"><b>${esc(c.institution)} • ${esc(c.name)}${c.last4 ? ' ••' + esc(c.last4) : ''}</b><span class="mut">›</span></div>
       <div class="row between" style="margin-top:6px"><div><div class="mut sm">Fatura em aberto</div><b class="exp" style="font-size:18px">${open == null ? '—' : brl(open)}</b></div><div style="text-align:right" class="sm mut">${nc ? 'Fecha ' + dm(nc) + '<br>' : ''}${due ? 'Vence ' + dm(due) : ''}</div></div>
       ${open == null ? '<div class="hint">Defina o dia de fechamento em Ajustes para ver a fatura aberta.</div>' : ''}${c.availableCents != null ? `<div class="sm mut" style="margin-top:4px">Limite disponível ${brl(c.availableCents)}</div>` : ''}</div>`;
@@ -448,7 +448,7 @@ function viewInvoice() {
   let h = `<div class="row" style="margin:6px 0"><button class="btn ghost sm" data-a="back">‹ Voltar</button><h1 style="margin:0">${esc(c.institution)} • ${esc(c.name)}</h1></div>`;
   if (!p) return h + `<div class="card empty">Defina o dia de fechamento em Ajustes → Fechamento das faturas.</div>`;
   const label = ui.off === 0 ? 'Fatura aberta' : ui.off < 0 ? 'Fatura anterior' : 'Próxima fatura';
-  h += `<div class="mnav"><button data-a="invoff" data-v="-1">‹</button><b>${label}<div class="mut sm" style="font-weight:400">${dm(new Date(p.start.getTime() + 864e5))} a ${dm(p.end)}</div></b><button data-a="invoff" data-v="1">›</button></div>`;
+  h += `<div class="mnav"><button data-a="invoff" data-v="-1">‹</button><b>${label}<div class="mut sm" style="font-weight:400">${dm(p.start)} a ${dm(new Date(p.end.getFullYear(), p.end.getMonth(), p.end.getDate() - 1))}</div></b><button data-a="invoff" data-v="1">›</button></div>`;
   h += `<div class="card"><div class="mut sm">Total da fatura</div><div class="big exp">${brl(Math.max(total, 0))}</div><div class="hint">Só mostra compras no crédito dentro do período; não altera os totais do mês.</div></div><div class="card">` + (txs.length ? txs.map(t => txRow(t)).join('') : '<div class="empty">Sem compras neste período.</div>') + `</div>`;
   return h;
 }
@@ -839,14 +839,14 @@ function viewSet() {
   h += `<h2>Fechamento dos cartões</h2>`;
   if (!S.cards.length) h += `<div class="card sm mut">Nenhum cartão ainda. Sincronize com o Pluggy.</div>`;
   S.cards.forEach((cd, i) => { const day = closingDay(cd) ?? cd.closeDate?.getDate(); h += `<div class="card"><b>${esc(cd.institution)} • ${esc(cd.name)} ${esc(cd.last4 ? '••'+cd.last4 : '')}</b><div class="grid"><div><label for="cl_${i}">Dia de fechamento</label><input id="cl_${i}" data-prev="${i}" type="number" min="1" max="31" step="1" placeholder="1–31" value="${day ?? ''}"></div><div><label for="du_${i}">Dia de vencimento</label><input id="du_${i}" type="number" min="1" max="31" step="1" placeholder="1–31" value="${dueDay(cd) ?? ''}"></div></div><div class="row" style="margin-top:10px"><button class="btn grow" data-a="saveclose" data-v="${i}">Salvar configuração</button><button class="btn ghost sm" data-a="clearclose" data-v="${i}">Restaurar automático</button></div><div class="hint" id="pv_${i}">${closePreview(i, day)}</div></div>`; });
-  h += `<div class="hint">O crédito entra no mês de vencimento da fatura. Sem dados suficientes do cartão, vale a data da compra. Compras no dia de fechamento entram no ciclo que termina nesse dia, salvo identificação da fatura pelo Pluggy.</div>`;
+  h += `<div class="hint">O crédito entra no mês de vencimento da fatura. Sem dados suficientes do cartão, vale a data da compra. Compras no dia de fechamento iniciam o próximo ciclo. Se a Pluggy identificar a fatura real, essa informação tem prioridade.</div>`;
   h += `<h2>Metas e alertas</h2><div class="card"><label style="margin-top:0">Meta de gastos do mês (R$)</label><input id="s_spend" inputmode="decimal" value="${S.spendGoal ? moneyInput(S.spendGoal) : ''}"><label>Meta de aporte do mês (R$)</label><input id="s_goal" inputmode="decimal" value="${S.goal ? moneyInput(S.goal) : ''}"><label>Alertas por faixa (% da meta de gastos)</label><div>${[25, 50, 75, 80, 90, 100].map(b => `<button class="chip ${S.bands.includes(b) ? 'on' : ''}" data-a="band" data-v="${b}">${b}%</button>`).join('')}</div><button class="btn" style="margin-top:6px" data-a="savegoals">Salvar metas</button></div>`;
   h += `<h2>Transferências entre contas</h2><div class="card"><label style="margin-top:0">Seu nome como aparece nos Pix/TED (separe por vírgula)</label><input id="s_own" value="${esc(S.ownNames)}" placeholder="Ex.: Maria da Silva"><div class="hint">Saída e entrada do mesmo valor em contas diferentes (até 3 dias) já são pareadas sozinhas.</div><button class="btn" style="margin-top:6px" data-a="saveown">Salvar</button></div>`;
   h += `<h2>Backup</h2><div class="card"><div class="row"><button class="btn grow" data-a="bkdl">Baixar backup</button><button class="btn ghost" data-a="bkcopy">Copiar</button></div><button class="btn ghost" style="width:100%;margin-top:8px" data-a="csv">Exportar CSV</button><label>Restaurar (cole o backup JSON do app ou um CSV)</label><textarea id="bk" placeholder="Cole aqui…"></textarea><div class="row" style="margin-top:8px"><button class="btn grow" data-a="bkrestore">Restaurar</button><label class="btn ghost" style="margin:0;text-align:center">Arquivo<input type="file" id="bkfile" accept=".json,.csv,.txt" style="display:none"></label></div></div>`;
-  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.4</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
+  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.5</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
   return h;
 }
-function closePreview(i, day) { const cd = S.cards[i]; if (!cd || !day) return 'Sem dia definido.'; const p = previewInvoice(cd, +day, NOW); return p ? `Fatura aberta: ${dm(new Date(p.start.getTime() + 864e5))} a ${dm(p.end)} • ${brl(p.cents)}` : 'Sem prévia.'; }
+function closePreview(i, day) { const cd = S.cards[i]; if (!cd || !day) return 'Sem dia definido.'; const p = previewInvoice(cd, +day, NOW); return p ? `Fatura aberta: ${dm(p.start)} a ${dm(new Date(p.end.getFullYear(), p.end.getMonth(), p.end.getDate() - 1))} • ${brl(p.cents)}` : 'Sem prévia.'; }
 
 /* ---- render e eventos ---- */
 function render() {
