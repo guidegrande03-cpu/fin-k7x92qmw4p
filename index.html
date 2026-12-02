@@ -261,7 +261,10 @@ function txCard(t) {
 }
 function competence(t) {
   if (t.type !== 'expense' || t.method !== 'credit') return t.date;
-  const c = txCard(t); return c ? (closingDateFor(c, t.date) || t.date) : t.date;
+  const c = txCard(t), end = c && closingDateFor(c, t.date);
+  if (!end) return t.date;
+  const last = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1);
+  return sameMonth(last, t.date) ? t.date : last;
 }
 const monthTxs = m => ALL.filter(t => sameMonth(competence(t), m)).sort((a, b) => b.date - a.date);
 function summarize(txs) { let income = 0, expense = 0; for (const t of txs) { if (t.type === 'income') income += t.amountCents; if (t.type === 'expense') expense += t.amountCents; } return {income, expense, balance: income - expense}; }
@@ -368,7 +371,7 @@ function recordSnapshot() {
   S.snapshots[monthKey(new Date())] = [items.reduce((a, i) => a + i.currentCents, 0), items.reduce((a, i) => a + i.appliedCents, 0)];
 }
 /* ====================== interface ====================== */
-const NOW = new Date();
+let NOW = new Date();
 const ui = {tab: 'ctl', month: new Date(NOW.getFullYear(), NOW.getMonth(), 1), tf: 'all', q: '', week: null, more: 100, invView: 'carteira', openType: null, catOpen: null, instOpen: null, card: null, off: 0, toast: ''};
 const TABS = [['ctl', '📅', 'Controle'], ['cat', '🏷️', 'Categorias'], ['inst', '🏦', 'Instituições'], ['inv', '📈', 'Invest.'], ['set', '⚙️', 'Ajustes']];
 const CAT_COLORS = {'Alimentação':'#ff9f43','Moradia':'#4c9aff','Transporte':'#20c997','Saúde':'#ff6b6b','Lazer':'#7c5cff','Serviços':'#ffb020','Educação':'#3db8c4','Renda':'#20c997','Outros':'#8b95a5',[TRANSFER_CAT]:'#8b95a5',[CARD_PAY_CAT]:'#8b95a5'};
@@ -422,8 +425,8 @@ function viewCtl() {
   if (rec.length) h += `<div class="card"><div class="mut sm">Gastos fixos detectados (${brl(rec.reduce((a, r) => a + r.typical, 0))}/mês)</div>` + rec.slice(0, 8).map(r => `<div class="row between sm" style="margin-top:6px"><span class="trunc">${esc(r.description)} <span class="mut">• ${r.months} meses</span></span><span>${brl(r.typical)}</span></div>`).join('') + `</div>`;
 
   // cartões
-  if (S.cards.length) {
-    h += `<h2>Cartões</h2>`;
+  if (S.cards.length && sameMonth(m, NOW)) {
+    h += `<h2>Cartões — situação atual</h2>`;
     S.cards.forEach((c, i) => {
       const open = openInvoice(c, NOW), nc = nextClosing(c, NOW), col = (S.brands[c.institution] || {}).colorHex;
       const prev = invoicePeriod(c, -1, NOW), due = nc && dueDay(c) ? dueForClose(c, nc) : null;
@@ -848,13 +851,16 @@ function viewSet() {
   h += `<h2>Metas e alertas</h2><div class="card"><label style="margin-top:0">Meta de gastos do mês (R$)</label><input id="s_spend" inputmode="decimal" value="${S.spendGoal ? moneyInput(S.spendGoal) : ''}"><label>Meta de aporte do mês (R$)</label><input id="s_goal" inputmode="decimal" value="${S.goal ? moneyInput(S.goal) : ''}"><label>Alertas por faixa (% da meta de gastos)</label><div>${[25, 50, 75, 80, 90, 100].map(b => `<button class="chip ${S.bands.includes(b) ? 'on' : ''}" data-a="band" data-v="${b}">${b}%</button>`).join('')}</div><button class="btn" style="margin-top:6px" data-a="savegoals">Salvar metas</button></div>`;
   h += `<h2>Transferências entre contas</h2><div class="card"><label style="margin-top:0">Seu nome como aparece nos Pix/TED (separe por vírgula)</label><input id="s_own" value="${esc(S.ownNames)}" placeholder="Ex.: Maria da Silva"><div class="hint">Saída e entrada do mesmo valor em contas diferentes (até 3 dias) já são pareadas sozinhas.</div><button class="btn" style="margin-top:6px" data-a="saveown">Salvar</button></div>`;
   h += `<h2>Backup</h2><div class="card"><div class="row"><button class="btn grow" data-a="bkdl">Baixar backup</button><button class="btn ghost" data-a="bkcopy">Copiar</button></div><button class="btn ghost" style="width:100%;margin-top:8px" data-a="csv">Exportar CSV</button><label>Restaurar (cole o backup JSON do app ou um CSV)</label><textarea id="bk" placeholder="Cole aqui…"></textarea><div class="row" style="margin-top:8px"><button class="btn grow" data-a="bkrestore">Restaurar</button><label class="btn ghost" style="margin:0;text-align:center">Arquivo<input type="file" id="bkfile" accept=".json,.csv,.txt" style="display:none"></label></div></div>`;
-  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.5</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
+  h += `<h2>Sobre</h2><div class="card sm"><div>Meu Financeiro — versão web local 1.7</div><div class="mut">Tudo é guardado no navegador deste aparelho (localStorage). Limpar os dados do navegador apaga tudo: baixe backups de vez em quando.</div><button class="btn danger" style="margin-top:10px" data-a="wipe">Apagar todos os dados</button></div>`;
   return h;
 }
 function closePreview(i, day) { const cd = S.cards[i]; if (!cd || !day) return 'Sem dia definido.'; const p = previewInvoice(cd, +day, NOW); return p ? `Fatura aberta: ${dm(p.start)} a ${dm(new Date(p.end.getFullYear(), p.end.getMonth(), p.end.getDate() - 1))} • ${brl(p.cents)}` : 'Sem prévia.'; }
 
 /* ---- render e eventos ---- */
 function render() {
+  const fresh = new Date();
+  if (!sameMonth(fresh, NOW) && sameMonth(ui.month, NOW)) { ui.month = new Date(fresh.getFullYear(), fresh.getMonth(), 1); ui.week = null; ui.more = 100; ui.card = null; }
+  NOW = fresh;
   const sy = window.scrollY, tab = ui.tab;
   let h = tab === 'ctl' ? viewCtl() : tab === 'cat' ? viewCat() : tab === 'inst' ? viewInst() : tab === 'inv' ? viewInv() : viewSet();
   if (ui.toast) h += `<div style="position:fixed;left:14px;right:14px;bottom:calc(84px + env(safe-area-inset-bottom));background:var(--toast);border:1px solid var(--line);padding:12px;border-radius:12px;z-index:30;text-align:center">${esc(ui.toast)}</div>`;
@@ -922,6 +928,8 @@ document.addEventListener('change', e => {
   if (e.target.id === 'bkfile' && e.target.files[0]) { const r = new FileReader(); r.onload = () => { const t = String(r.result); toast(t.trim().startsWith('{') ? (importBackup(t) || 'Backup restaurado.') : importCsv(t)); render(); }; r.readAsText(e.target.files[0]); }
 });
 loadAll(); render();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+setInterval(() => { if (!document.hidden && day0(new Date()).getTime() !== day0(NOW).getTime()) render(); }, 30000);
 if (PL.items().length && PL.cred().id && (!PL.lastSync() || Date.now() - new Date(PL.lastSync()) > 6 * 3600e3)) syncPluggy();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
