@@ -261,16 +261,7 @@ function txCard(t) {
 }
 function competence(t) {
   if (t.type !== 'expense' || t.method !== 'credit') return t.date;
-  if (t.billDue) return t.billDue;
-  const c = txCard(t); if (!c || !dueDay(c)) return t.date;
-  const close = closingDay(c) ?? c.closeDate?.getDate();
-  if (!close) return t.date;
-  const d = t.date, base = new Date(d.getFullYear(), d.getMonth(), 1);
-  let end = addMonthsClamped(base, 0, close);
-  if (day0(d) >= end) end = addMonthsClamped(base, 1, close);
-  const due = dueDay(c);
-  const offset = c.closeDate && c.dueDate && closingDay(c) == null && S.dueDays[c.id] == null ? Math.max(0, Math.min(1, (c.dueDate.getFullYear()-c.closeDate.getFullYear())*12+c.dueDate.getMonth()-c.closeDate.getMonth())) : (due < close ? 1 : 0);
-  return addMonthsClamped(end, offset, due);
+  const c = txCard(t); return c ? (closingDateFor(c, t.date) || t.date) : t.date;
 }
 const monthTxs = m => ALL.filter(t => sameMonth(competence(t), m)).sort((a, b) => b.date - a.date);
 function summarize(txs) { let income = 0, expense = 0; for (const t of txs) { if (t.type === 'income') income += t.amountCents; if (t.type === 'expense') expense += t.amountCents; } return {income, expense, balance: income - expense}; }
@@ -349,9 +340,17 @@ function invoiceTxs(card, offset, today) {
   const p = invoicePeriod(card, offset, today); if (!p) return [];
   return ALL.filter(t => t.method === 'credit' && (t.cardId ? t.cardId === card.id : txCard(t)?.id === card.id) && day0(t.date) >= p.start && day0(t.date) < p.end).sort((a, b) => b.date - a.date);
 }
+function invoiceTotal(card, offset, today) {
+  let s = 0; for (const t of invoiceTxs(card, offset, today)) { if (t.type === 'expense') s += t.amountCents; if (t.type === 'income') s -= t.amountCents; } return Math.max(s, 0);
+}
+function dueForClose(card, close) {
+  const d = dueDay(card); if (!d) return null;
+  const candidate = addMonthsClamped(close, 0, d);
+  return candidate < close ? addMonthsClamped(close, 1, d) : candidate;
+}
 function openInvoice(card, today) {
-  if (!invoicePeriod(card, 0, today)) return (card.balanceCents || 0) > 0 ? card.balanceCents : null;
-  let s = 0; for (const t of invoiceTxs(card, 0, today)) { if (t.type === 'expense') s += t.amountCents; if (t.type === 'income') s -= t.amountCents; } return Math.max(s, 0);
+  if (!invoicePeriod(card, 0, today)) return null;
+  return invoiceTotal(card, 0, today);
 }
 function nextDue(due, today) {
   const t = day0(today), d = day0(due); if (!(d < t)) return d;
@@ -426,10 +425,16 @@ function viewCtl() {
   if (S.cards.length) {
     h += `<h2>Cartões</h2>`;
     S.cards.forEach((c, i) => {
-      const open = openInvoice(c, NOW), nc = nextClosing(c, NOW), due = dueDay(c) ? (nc ? addMonthsClamped(nc, dueDay(c) < (closingDay(c) ?? c.closeDate?.getDate()) ? 1 : 0, dueDay(c)) : nextDue(addMonthsClamped(NOW, 0, dueDay(c)), NOW)) : null, col = (S.brands[c.institution] || {}).colorHex;
-      h += `<div class="card click" data-a="card" data-v="${i}" style="border-left:4px solid ${col ? '#' + col.replace('#', '').slice(-6) : 'var(--acc)'}"><div class="row between"><b>${esc(c.institution)} • ${esc(c.name)}${c.last4 ? ' ••' + esc(c.last4) : ''}</b><span class="mut">›</span></div>
-      <div class="row between" style="margin-top:6px"><div><div class="mut sm">Fatura em aberto</div><b class="exp" style="font-size:18px">${open == null ? '—' : brl(open)}</b></div><div style="text-align:right" class="sm mut">${nc ? 'Fecha ' + dm(nc) + '<br>' : ''}${due ? 'Vence ' + dm(due) : ''}</div></div>
-      ${open == null ? '<div class="hint">Defina o dia de fechamento em Ajustes para ver a fatura aberta.</div>' : ''}${c.availableCents != null ? `<div class="sm mut" style="margin-top:4px">Limite disponível ${brl(c.availableCents)}</div>` : ''}</div>`;
+      const open = openInvoice(c, NOW), nc = nextClosing(c, NOW), col = (S.brands[c.institution] || {}).colorHex;
+      const prev = invoicePeriod(c, -1, NOW), due = nc && dueDay(c) ? dueForClose(c, nc) : null;
+      const prevDue = prev && dueDay(c) ? dueForClose(c, prev.end) : null;
+      const closed = prev ? invoiceTotal(c, -1, NOW) : null;
+      const nearest = prevDue && prevDue >= day0(NOW) ? prevDue : due;
+      h += `<div class="card" style="border-left:4px solid ${col ? '#' + col.replace('#', '').slice(-6) : 'var(--acc)'}"><div class="row between"><b>${esc(c.institution)} • ${esc(c.name)}${c.last4 ? ' ••' + esc(c.last4) : ''}</b></div>
+      ${nearest ? `<div class="hint">Próximo vencimento previsto: ${dm(nearest)}</div>` : ''}
+      ${prev ? `<div class="tx click" data-a="cardclosed" data-v="${i}"><div class="grow"><div class="mut sm">Última fatura fechada</div><b class="exp">${brl(closed)}</b><div class="hint">${prevDue ? 'Vencimento '+dm(prevDue)+' • ' : ''}Pagamento não confirmado</div></div><span>›</span></div>` : ''}
+      <div class="tx click" data-a="card" data-v="${i}"><div class="grow"><div class="mut sm">Fatura atual em aberto</div><b class="exp" style="font-size:18px">${open == null ? '—' : brl(open)}</b><div class="hint">${nc ? 'Fecha '+dm(nc) : 'Configure o fechamento'}${due ? ' • Vence '+dm(due) : ''}</div></div><span>›</span></div>
+      ${c.availableCents != null ? `<div class="sm mut">Limite disponível ${brl(c.availableCents)}</div>` : ''}</div>`;
     });
   }
 
@@ -447,9 +452,9 @@ function viewInvoice() {
   let total = 0; for (const t of txs) { if (t.type === 'expense') total += t.amountCents; if (t.type === 'income') total -= t.amountCents; }
   let h = `<div class="row" style="margin:6px 0"><button class="btn ghost sm" data-a="back">‹ Voltar</button><h1 style="margin:0">${esc(c.institution)} • ${esc(c.name)}</h1></div>`;
   if (!p) return h + `<div class="card empty">Defina o dia de fechamento em Ajustes → Fechamento das faturas.</div>`;
-  const label = ui.off === 0 ? 'Fatura aberta' : ui.off < 0 ? 'Fatura anterior' : 'Próxima fatura';
+  const label = ui.off === 0 ? 'Fatura aberta' : ui.off < 0 ? 'Fatura fechada anterior' : 'Próxima fatura';
   h += `<div class="mnav"><button data-a="invoff" data-v="-1">‹</button><b>${label}<div class="mut sm" style="font-weight:400">${dm(p.start)} a ${dm(new Date(p.end.getFullYear(), p.end.getMonth(), p.end.getDate() - 1))}</div></b><button data-a="invoff" data-v="1">›</button></div>`;
-  h += `<div class="card"><div class="mut sm">Total da fatura</div><div class="big exp">${brl(Math.max(total, 0))}</div><div class="hint">Só mostra compras no crédito dentro do período; não altera os totais do mês.</div></div><div class="card">` + (txs.length ? txs.map(t => txRow(t)).join('') : '<div class="empty">Sem compras neste período.</div>') + `</div>`;
+  h += `<div class="card"><div class="mut sm">Total da fatura</div><div class="big exp">${brl(Math.max(total, 0))}</div><div class="hint">Total líquido dos lançamentos disponíveis no ciclo; não confirma pagamento.</div></div><div class="card">` + (txs.length ? txs.map(t => txRow(t)).join('') : '<div class="empty">Sem compras neste período.</div>') + `</div>`;
   return h;
 }
 
@@ -869,7 +874,7 @@ function act(a, v) {
     case 'savetx': return saveTx(v);
     case 'deltx': S.manual = S.manual.filter(t => t.id !== v); commit(); closeSheet(); break;
     case 'resettx': delete S.overrides[v]; commit(); closeSheet(); break;
-    case 'card': ui.card = +v; ui.off = 0; window.scrollTo(0, 0); break; case 'back': ui.card = null; break; case 'invoff': ui.off += +v; break;
+    case 'cardclosed': ui.card = +v; ui.off = -1; window.scrollTo(0, 0); break; case 'card': ui.card = +v; ui.off = 0; window.scrollTo(0, 0); break; case 'back': ui.card = null; break; case 'invoff': ui.off += +v; break;
     case 'catopen': ui.catOpen = ui.catOpen === v ? null : v; break;
     case 'budget': return budgetSheet(v);
     case 'savebudget': { const c = parseMoney(val('f_lim')); if (c > 0) S.budgets[v] = c; else delete S.budgets[v]; commit(); closeSheet(); break; }
